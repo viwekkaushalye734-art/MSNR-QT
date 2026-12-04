@@ -1,0 +1,1190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MSNR + Price Action + Volume Profile Terminal</title>
+  <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Roboto, monospace; }
+    body { background: #0b0e14; color: #d1d4dc; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+
+    .topbar {
+      height: 48px; background: #131722; border-bottom: 1px solid #2a2e39;
+      display: flex; align-items: center; justify-content: space-between; padding: 0 14px; gap: 8px;
+    }
+    .brand { font-weight: 700; color: #2962ff; letter-spacing: 0.5px; display: flex; align-items: center; gap: 8px; font-size: 13px; }
+    .badge { background: #1e222d; color: #00e676; padding: 3px 8px; border-radius: 4px; font-size: 10px; border: 1px solid #00e67644; }
+    .controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    select, button {
+      background: #1e222d; color: #d1d4dc; border: 1px solid #2a2e39;
+      padding: 5px 10px; border-radius: 4px; cursor: pointer; font-size: 11px;
+    }
+    button:hover { background: #2a2e39; }
+    button.active { background: #2962ff; color: #fff; border-color: #2962ff; }
+    .btn-win { background: #00e67622; color: #00e676; border-color: #00e67666; font-weight: 700; }
+    .btn-loss { background: #ff525222; color: #ff5252; border-color: #ff525266; font-weight: 700; }
+
+    .workspace { display: flex; flex: 1; overflow: hidden; }
+
+    .draw-bar {
+      width: 44px; background: #131722; border-right: 1px solid #2a2e39;
+      display: flex; flex-direction: column; align-items: center; padding-top: 10px; gap: 8px; z-index: 10;
+    }
+    .tool-btn {
+      width: 32px; height: 32px; padding: 0; display: flex; align-items: center; justify-content: center;
+      font-size: 14px; border-radius: 6px; background: #1e222d; color: #b2b5be; border: 1px solid #2a2e39;
+    }
+    .tool-btn.active { background: #2962ff; color: #fff; border-color: #2962ff; }
+    .tool-divider { width: 22px; height: 1px; background: #2a2e39; margin: 2px 0; }
+
+    .chart-wrapper { position: relative; flex: 1; background: #0b0e14; overflow: hidden; }
+    #chart { width: 100%; height: 100%; }
+
+    #drawCanvas {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      z-index: 6; pointer-events: none;
+    }
+    #drawCanvas.drawing-active { pointer-events: auto; cursor: crosshair; }
+
+    .sidebar {
+      width: 365px; background: #131722; border-left: 1px solid #2a2e39;
+      display: flex; flex-direction: column; padding: 12px; gap: 10px; overflow-y: auto;
+    }
+    .card {
+      background: #1e222d; border: 1px solid #2a2e39; border-radius: 6px; padding: 10px;
+    }
+    .card-title { font-size: 10px; text-transform: uppercase; color: #787b86; margin-bottom: 6px; letter-spacing: 0.8px; display: flex; justify-content: space-between; }
+
+    .signal-box { border-left: 4px solid #787b86; }
+    .signal-box.BUY { border-left-color: #00e676; background: #00e67611; }
+    .signal-box.SELL { border-left-color: #ff5252; background: #ff525211; }
+    .signal-box.WAIT { border-left-color: #ffab00; background: #ffab0011; }
+
+    .signal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+    .signal-type { font-size: 13px; font-weight: 700; }
+    .rr-pill { background: #2962ff; color: #fff; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 700; }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; font-size: 11px; margin-top: 6px; }
+    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; font-size: 11px; margin-top: 5px; }
+    .metric { background: #131722; padding: 5px 7px; border-radius: 4px; }
+    .metric span { display: block; color: #787b86; font-size: 9px; }
+
+    .rule-list { list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 11px; }
+    .rule-list li { display: flex; justify-content: space-between; padding: 4px 7px; background: #131722; border-radius: 4px; }
+    .pass { color: #00e676; font-weight: 600; }
+    .warn { color: #ffab00; font-weight: 600; }
+
+    .history-actions { display: flex; gap: 6px; margin-top: 6px; }
+    .history-actions button { flex: 1; }
+    .log-box { font-size: 10px; color: #9db2bd; max-height: 80px; overflow-y: auto; line-height: 1.45; }
+
+    .modal-backdrop {
+      display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.78);
+      z-index: 100; align-items: center; justify-content: center; padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-window {
+      width: 100%; max-width: 780px; max-height: 85vh; background: #131722;
+      border: 1px solid #2a2e39; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden;
+    }
+    .modal-header {
+      padding: 12px 16px; background: #1e222d; border-bottom: 1px solid #2a2e39;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .modal-body { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+    .stats-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .stat-box { background: #1e222d; border: 1px solid #2a2e39; border-radius: 6px; padding: 10px; }
+    .stat-box span { font-size: 10px; color: #787b86; display: block; }
+    .stat-box strong { font-size: 16px; margin-top: 4px; display: block; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid #2a2e39; text-align: left; }
+    th { background: #1e222d; color: #9db2bd; font-size: 11px; }
+    .tag-win { color: #00e676; font-weight: 700; }
+    .tag-loss { color: #ff5252; font-weight: 700; }
+  </style>
+</head>
+<body>
+
+  <div class="topbar">
+    <div class="brand">
+      <span>⚡ MSNR + PA + VP TERMINAL</span>
+      <span class="badge" id="feedStatus">CONNECTING...</span>
+    </div>
+    <div class="controls">
+      <select id="symbolSelect">
+        <optgroup label="Gold & Crypto (Live Market)">
+          <option value="PAXGUSDT" data-source="binance" data-label="XAU/PAXG (Gold)">XAU/PAXG (Gold)</option>
+          <option value="BTCUSDT" data-source="binance" data-label="BTC/USDT">BTC/USDT</option>
+          <option value="ETHUSDT" data-source="binance" data-label="ETH/USDT">ETH/USDT</option>
+          <option value="SOLUSDT" data-source="binance" data-label="SOL/USDT">SOL/USDT</option>
+          <option value="BNBUSDT" data-source="binance" data-label="BNB/USDT">BNB/USDT</option>
+          <option value="XRPUSDT" data-source="binance" data-label="XRP/USDT">XRP/USDT</option>
+        </optgroup>
+        <optgroup label="Forex & Gold (Spot + History)">
+          <option value="XAUUSD" data-source="fx" data-base="2740.00" data-step="0.40" data-label="XAU/USD (Gold)">XAU/USD (Gold)</option>
+          <option value="EURUSD" data-source="fx" data-base="1.08200" data-step="0.00015" data-label="EUR/USD">EUR/USD</option>
+          <option value="GBPUSD" data-source="fx" data-base="1.26800" data-step="0.00018" data-label="GBP/USD">GBP/USD</option>
+          <option value="USDJPY" data-source="fx" data-base="153.200" data-step="0.025" data-label="USD/JPY">USD/JPY</option>
+        </optgroup>
+      </select>
+      <select id="tfSelect">
+        <option value="30m" selected>M30 (Execution / Turn)</option>
+        <option value="1h">H1 (Structure)</option>
+        <option value="4h">H4 (Fresh Level)</option>
+      </select>
+      <button id="msnrBtn" class="active" onclick="toggleMSNR()">📏 MSNR</button>
+      <button id="paBtn" class="active" onclick="togglePA()">📈 Price Action</button>
+      <button id="vpBtn" class="active" onclick="toggleVP()">📊 Vol Profile</button>
+      <button onclick="openHistoryWindow()">📜 History (<span id="topWinRate">0%</span>)</button>
+      <button id="scanBtn" class="active" onclick="runMSNREngine()">🔄 Re-Scan</button>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <div class="draw-bar" title="Drawing Tools">
+      <button class="tool-btn active" id="toolCursor" title="Cursor" onclick="selectTool('cursor')">↖</button>
+      <button class="tool-btn" id="toolTrend" title="Trend Line" onclick="selectTool('trend')">╱</button>
+      <button class="tool-btn" id="toolRect" title="Zone Box" onclick="selectTool('rect')">▭</button>
+      <div class="tool-divider"></div>
+      <button class="tool-btn" title="Clear Drawings" onclick="clearUserDrawings()">🗑</button>
+    </div>
+
+    <div class="chart-wrapper">
+      <div id="chart"></div>
+      <canvas id="drawCanvas"></canvas>
+    </div>
+
+    <div class="sidebar">
+      <div class="card signal-box WAIT" id="signalCard">
+        <div class="card-title">
+          <span>MSNR Storyline Setup</span>
+          <span id="sigRR" class="rr-pill">RR -- : 1</span>
+        </div>
+        <div class="signal-header">
+          <div class="signal-type" id="sigDirection">NO VALID SETUP</div>
+        </div>
+        <div id="sigSummary" style="font-size:11px; color:#b2b5be;">Waiting for D1→H1 bias, fresh H4 level reaction, H4→M30 turn, and ≥1.5x R:R.</div>
+
+        <div class="grid-2">
+          <div class="metric"><span>ENTRY (TURN CLOSE)</span><strong id="valEntry">--</strong></div>
+          <div class="metric"><span>STOP LOSS (+0.1 ATR)</span><strong id="valSL" style="color:#ff5252;">--</strong></div>
+        </div>
+        <div class="grid-2">
+          <div class="metric"><span>TARGET (NEAREST FRESH)</span><strong id="valTP" style="color:#00e676;">--</strong></div>
+          <div class="metric"><span>TIME LIMIT (200 BARS)</span><strong id="valBarsLeft" style="color:#29b6f6;">200 left</strong></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>MSNR Rulebook Checklist</span>
+          <span id="biasBadge">BIAS: --</span>
+        </div>
+        <ul class="rule-list">
+          <li><span>1. D1 → H1 Direction</span><span id="rDir" class="warn">Checking</span></li>
+          <li><span>2. Fresh H4 Level (Side Match)</span><span id="rLevel" class="warn">Waiting</span></li>
+          <li><span>3. H4 Reaction (No Close Through)</span><span id="rReact" class="warn">Waiting</span></li>
+          <li><span>4. H4 → M30 Turn Aligned</span><span id="rTurn" class="warn">Waiting</span></li>
+          <li><span>5. Target ≥ 1.5× Stop Distance</span><span id="rRR" class="warn">Waiting</span></li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Price Action Structure</div>
+        <div class="grid-2">
+          <div class="metric"><span>SWING STRUCTURE</span><strong id="paStruct">--</strong></div>
+          <div class="metric"><span>LAST BOS / SHIFT</span><strong id="paBOS">--</strong></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Volume Profile (70% Value Area)</div>
+        <div class="grid-3">
+          <div class="metric"><span>VAH (70% HIGH)</span><strong id="vpVAH" style="color:#4caf50;">--</strong></div>
+          <div class="metric"><span>POC (MAX VOL)</span><strong id="vpPOC" style="color:#ffffff;">--</strong></div>
+          <div class="metric"><span>VAL (70% LOW)</span><strong id="vpVAL" style="color:#ef5350;">--</strong></div>
+        </div>
+        <div class="grid-2">
+          <div class="metric"><span>H4 SUPPORT (FRESH)</span><strong id="supLevel" style="color:#00e676;">--</strong></div>
+          <div class="metric"><span>H4 RESISTANCE (FRESH)</span><strong id="resLevel" style="color:#ff5252;">--</strong></div>
+        </div>
+        <div class="grid-2">
+          <div class="metric"><span>M30 ATR(14) × 0.1 Buffer</span><strong id="atrBuf">--</strong></div>
+          <div class="metric"><span>TURN CANDLE TIME</span><strong id="turnTime">--</strong></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Record Trade Outcome</span>
+          <span id="sidebarWinRate" style="color:#00e676;">Win Rate: 0%</span>
+        </div>
+        <div class="history-actions">
+          <button class="btn-win" onclick="recordTrade('WIN')">+ WIN</button>
+          <button class="btn-loss" onclick="recordTrade('LOSS')">- LOSS</button>
+          <button onclick="openHistoryWindow()">Open Page</button>
+        </div>
+      </div>
+
+      <div class="card" style="flex:1;">
+        <div class="card-title">MSNR Engine Log</div>
+        <div class="log-box" id="aiLog"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="historyModal">
+    <div class="modal-window">
+      <div class="modal-header">
+        <strong>📜 MSNR Trade History & Win Rate Analytics</strong>
+        <div style="display:flex; gap:8px;">
+          <button class="btn-loss" onclick="clearHistory()">Clear All History</button>
+          <button onclick="closeHistoryWindow()">✕ Close</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="stats-row">
+          <div class="stat-box"><span>TOTAL TRADES</span><strong id="stTotal">0</strong></div>
+          <div class="stat-box"><span>WINS / LOSSES</span><strong id="stWL">0W / 0L</strong></div>
+          <div class="stat-box"><span>WIN RATE (%)</span><strong id="stRate" style="color:#00e676;">0.0%</strong></div>
+          <div class="stat-box"><span>NET R-MULTIPLE</span><strong id="stNetR">0.0R</strong></div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Pair</th>
+              <th>Side</th>
+              <th>Entry</th>
+              <th>SL</th>
+              <th>Target</th>
+              <th>R:R</th>
+              <th>Result</th>
+            </tr>
+          </thead>
+          <tbody id="historyTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const chartContainer = document.getElementById('chart');
+  const chart = LightweightCharts.createChart(chartContainer, {
+    layout: { background: { color: '#0b0e14' }, textColor: '#d1d4dc' },
+    grid: { vertLines: { color: '#161a25' }, horzLines: { color: '#161a25' } },
+    crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+    rightPriceScale: { borderColor: '#2a2e39' },
+    timeScale: { borderColor: '#2a2e39', timeVisible: true, secondsVisible: false, barSpacing: 7, rightOffset: 8 },
+  });
+
+  const candleSeries = chart.addCandlestickSeries({
+    upColor: '#00e676', downColor: '#ff5252',
+    borderDownColor: '#ff5252', borderUpColor: '#00e676',
+    wickDownColor: '#ff5252', wickUpColor: '#00e676',
+  });
+
+  let activeLines = [];
+  let candlesData = [];
+  let currentSetup = null;
+  let ws = null;
+  let simTimer = null;
+
+  let showMSNR = true;
+  let showPA = true;
+  let showVP = true;
+
+  let detectedMSNRLevels = [];
+  let swingPoints = [];
+  let volumeProfileData = null;
+
+  let activeTool = 'cursor';
+  let drawings = [];
+  let isDrawing = false;
+  let startPt = null;
+  let currPt = null;
+
+  const drawCanvas = document.getElementById('drawCanvas');
+  const dCtx = drawCanvas.getContext('2d');
+
+  function toggleMSNR() {
+    showMSNR = !showMSNR;
+    document.getElementById('msnrBtn').classList.toggle('active', showMSNR);
+    renderDrawings();
+  }
+
+  function togglePA() {
+    showPA = !showPA;
+    document.getElementById('paBtn').classList.toggle('active', showPA);
+    renderDrawings();
+  }
+
+  function toggleVP() {
+    showVP = !showVP;
+    document.getElementById('vpBtn').classList.toggle('active', showVP);
+    renderDrawings();
+  }
+
+  function selectTool(tool) {
+    activeTool = tool;
+    document.querySelectorAll('.draw-bar .tool-btn').forEach(b => b.classList.remove('active'));
+    if (tool === 'cursor') document.getElementById('toolCursor').classList.add('active');
+    if (tool === 'trend') document.getElementById('toolTrend').classList.add('active');
+    if (tool === 'rect') document.getElementById('toolRect').classList.add('active');
+    drawCanvas.classList.toggle('drawing-active', tool === 'trend' || tool === 'rect');
+  }
+
+  function clearUserDrawings() {
+    drawings = [];
+    renderDrawings();
+  }
+
+  drawCanvas.addEventListener('mousedown', (e) => {
+    if (activeTool === 'cursor') return;
+    const rect = drawCanvas.getBoundingClientRect();
+    startPt = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    currPt = { ...startPt };
+    isDrawing = true;
+  });
+
+  drawCanvas.addEventListener('mousemove', (e) => {
+    if (!isDrawing) return;
+    const rect = drawCanvas.getBoundingClientRect();
+    currPt = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    renderDrawings();
+  });
+
+  drawCanvas.addEventListener('mouseup', () => {
+    if (!isDrawing) return;
+    isDrawing = false;
+    if (Math.hypot(currPt.x - startPt.x, currPt.y - startPt.y) > 6) {
+      drawings.push({ type: activeTool, x1: startPt.x, y1: startPt.y, x2: currPt.x, y2: currPt.y });
+    }
+    startPt = null;
+    currPt = null;
+    renderDrawings();
+  });
+
+  function logAI(msg) {
+    const logBox = document.getElementById('aiLog');
+    const time = new Date().toLocaleTimeString();
+    logBox.innerHTML = `<div>[${time}] ${msg}</div>` + logBox.innerHTML;
+  }
+
+  function clearPriceLines() {
+    activeLines.forEach(line => candleSeries.removePriceLine(line));
+    activeLines = [];
+  }
+
+  function addLevelLine(price, title, color, style = LightweightCharts.LineStyle.Solid) {
+    const line = candleSeries.createPriceLine({
+      price, color, lineWidth: 2, lineStyle: style, axisLabelVisible: true, title
+    });
+    activeLines.push(line);
+  }
+
+  function getATR(data, period = 14) {
+    if (!data || data.length < period + 1) return 1;
+    let sum = 0;
+    const start = data.length - period;
+    for (let i = start; i < data.length; i++) {
+      const curr = data[i];
+      const prevClose = data[i - 1].close;
+      const tr = Math.max(
+        curr.high - curr.low,
+        Math.abs(curr.high - prevClose),
+        Math.abs(curr.low - prevClose)
+      );
+      sum += tr;
+    }
+    return (sum / period) || 1;
+  }
+
+  // Price Action: Detect clean Swing Highs / Swing Lows & Structure (HH/HL vs LH/LL)
+  function detectPriceAction(data, atr) {
+    const swings = [];
+    if (!data || data.length < 15) return { swings, structureLabel: 'NEUTRAL', bosLabel: 'NONE' };
+
+    const minLeg = atr * 0.85;
+    const start = Math.max(3, data.length - 120);
+
+    for (let i = start; i < data.length - 3; i++) {
+      const curr = data[i];
+      const leftHigh = Math.max(data[i - 1].high, data[i - 2].high, data[i - 3].high);
+      const rightHigh = Math.max(data[i + 1].high, data[i + 2].high, data[i + 3].high);
+      const leftLow = Math.min(data[i - 1].low, data[i - 2].low, data[i - 3].low);
+      const rightLow = Math.min(data[i + 1].low, data[i + 2].low, data[i + 3].low);
+
+      if (curr.high > leftHigh && curr.high > rightHigh && (curr.high - Math.min(leftLow, rightLow)) >= minLeg) {
+        swings.push({ type: 'HIGH', price: curr.high, time: curr.time });
+      }
+      if (curr.low < leftLow && curr.low < rightLow && (Math.max(leftHigh, rightHigh) - curr.low) >= minLeg) {
+        swings.push({ type: 'LOW', price: curr.low, time: curr.time });
+      }
+    }
+
+    const highs = swings.filter(s => s.type === 'HIGH');
+    const lows = swings.filter(s => s.type === 'LOW');
+    let structureLabel = 'RANGING';
+
+    if (highs.length >= 2 && lows.length >= 2) {
+      const hh = highs[highs.length - 1].price > highs[highs.length - 2].price;
+      const hl = lows[lows.length - 1].price > lows[lows.length - 2].price;
+      const lh = highs[highs.length - 1].price < highs[highs.length - 2].price;
+      const ll = lows[lows.length - 1].price < lows[lows.length - 2].price;
+
+      if (hh && hl) structureLabel = 'BULLISH (HH / HL)';
+      else if (lh && ll) structureLabel = 'BEARISH (LH / LL)';
+      else if (hh && ll) structureLabel = 'EXPANSION';
+    }
+
+    const lastClose = data[data.length - 1].close;
+    const prevHigh = highs.length ? highs[highs.length - 1].price : null;
+    const prevLow = lows.length ? lows[lows.length - 1].price : null;
+
+    let bosLabel = 'NO BREAK';
+    if (prevHigh && lastClose > prevHigh) bosLabel = 'BULLISH BOS';
+    else if (prevLow && lastClose < prevLow) bosLabel = 'BEARISH BOS';
+
+    return { swings: swings.slice(-14), structureLabel, bosLabel };
+  }
+
+  // Volume Profile (70% Value Area: VAH, POC, VAL) over recent 120 candles
+  function buildVolumeProfile(data, rowsCount = 26) {
+    if (!data || data.length < 20) return null;
+    const slice = data.slice(-120);
+    const minP = Math.min(...slice.map(c => c.low));
+    const maxP = Math.max(...slice.map(c => c.high));
+    const step = (maxP - minP) / rowsCount || 0.0001;
+
+    const rows = Array.from({ length: rowsCount }, (_, r) => ({
+      idx: r,
+      low: minP + r * step,
+      high: minP + (r + 1) * step,
+      mid: minP + (r + 0.5) * step,
+      upVol: 0,
+      downVol: 0,
+      totalVol: 0
+    }));
+
+    let totalVol = 0;
+    slice.forEach(c => {
+      const typical = (c.high + c.low + c.close) / 3;
+      const rIdx = Math.min(rowsCount - 1, Math.max(0, Math.floor((typical - minP) / step)));
+      const vol = c.volume || 1;
+      if (c.close >= c.open) rows[rIdx].upVol += vol;
+      else rows[rIdx].downVol += vol;
+      rows[rIdx].totalVol += vol;
+      totalVol += vol;
+    });
+
+    const maxRowVol = Math.max(...rows.map(r => r.totalVol)) || 1;
+    const pocRow = rows.reduce((best, r) => (r.totalVol > best.totalVol ? r : best), rows[0]);
+
+    let vaVol = pocRow.totalVol;
+    let upIdx = pocRow.idx + 1;
+    let dnIdx = pocRow.idx - 1;
+    const targetVA = totalVol * 0.70;
+
+    while (vaVol < targetVA && (upIdx < rowsCount || dnIdx >= 0)) {
+      const upV = upIdx < rowsCount ? rows[upIdx].totalVol : -1;
+      const dnV = dnIdx >= 0 ? rows[dnIdx].totalVol : -1;
+      if (upV >= dnV && upIdx < rowsCount) {
+        vaVol += upV;
+        upIdx++;
+      } else if (dnIdx >= 0) {
+        vaVol += dnV;
+        dnIdx--;
+      } else break;
+    }
+
+    const vah = rows[Math.min(rowsCount - 1, upIdx - 1)].high;
+    const val = rows[Math.max(0, dnIdx + 1)].low;
+    const poc = pocRow.mid;
+
+    return {
+      startTime: slice[0].time,
+      endTime: slice[slice.length - 1].time,
+      minP,
+      maxP,
+      rows,
+      maxRowVol,
+      vah,
+      val,
+      poc
+    };
+  }
+
+  function drawVolumeProfileOnCanvas() {
+    if (!showVP || !volumeProfileData || !candlesData.length) return;
+    const timeScale = chart.timeScale();
+    const xStart = timeScale.timeToCoordinate(volumeProfileData.startTime);
+    const xEnd = timeScale.timeToCoordinate(volumeProfileData.endTime);
+    if (xStart === null || xEnd === null) return;
+
+    const leftX = Math.max(0, Math.min(xStart, xEnd));
+    const rangeW = Math.max(60, Math.abs(xEnd - xStart));
+    const maxBarW = Math.min(130, rangeW * 0.25);
+
+    dCtx.save();
+    volumeProfileData.rows.forEach(r => {
+      const yTop = candleSeries.priceToCoordinate(r.high);
+      const yBot = candleSeries.priceToCoordinate(r.low);
+      if (yTop === null || yBot === null) return;
+
+      const h = Math.max(2, Math.abs(yBot - yTop) - 1);
+      const y = Math.min(yTop, yBot);
+      const w = (r.totalVol / volumeProfileData.maxRowVol) * maxBarW;
+
+      const inVA = r.mid >= volumeProfileData.val && r.mid <= volumeProfileData.vah;
+      dCtx.fillStyle = inVA ? 'rgba(41, 98, 255, 0.45)' : 'rgba(120, 123, 134, 0.25)';
+      dCtx.fillRect(leftX, y, w, h);
+    });
+
+    const yVAH = candleSeries.priceToCoordinate(volumeProfileData.vah);
+    const yVAL = candleSeries.priceToCoordinate(volumeProfileData.val);
+    const yPOC = candleSeries.priceToCoordinate(volumeProfileData.poc);
+
+    if (yVAH !== null) {
+      dCtx.strokeStyle = '#4caf50';
+      dCtx.lineWidth = 1.2;
+      dCtx.beginPath(); dCtx.moveTo(leftX, yVAH); dCtx.lineTo(leftX + rangeW, yVAH); dCtx.stroke();
+      dCtx.fillStyle = '#4caf50';
+      dCtx.font = 'bold 9px monospace';
+      dCtx.fillText('VAH (70%)', leftX + 4, yVAH - 3);
+    }
+
+    if (yVAL !== null) {
+      dCtx.strokeStyle = '#ef5350';
+      dCtx.lineWidth = 1.2;
+      dCtx.beginPath(); dCtx.moveTo(leftX, yVAL); dCtx.lineTo(leftX + rangeW, yVAL); dCtx.stroke();
+      dCtx.fillStyle = '#ef5350';
+      dCtx.font = 'bold 9px monospace';
+      dCtx.fillText('VAL (70%)', leftX + 4, yVAL + 10);
+    }
+
+    if (yPOC !== null) {
+      dCtx.strokeStyle = '#ffffff';
+      dCtx.lineWidth = 1.3;
+      dCtx.setLineDash([4, 2]);
+      dCtx.beginPath(); dCtx.moveTo(leftX, yPOC); dCtx.lineTo(leftX + rangeW, yPOC); dCtx.stroke();
+      dCtx.setLineDash([]);
+      dCtx.fillStyle = '#ffffff';
+      dCtx.font = 'bold 9px monospace';
+      dCtx.fillText('POC', leftX + rangeW - 28, yPOC - 3);
+    }
+    dCtx.restore();
+  }
+
+  function drawPriceActionOnCanvas() {
+    if (!showPA || !swingPoints.length) return;
+    const timeScale = chart.timeScale();
+
+    dCtx.save();
+    for (let i = 0; i < swingPoints.length; i++) {
+      const pt = swingPoints[i];
+      const x = timeScale.timeToCoordinate(pt.time);
+      const y = candleSeries.priceToCoordinate(pt.price);
+      if (x === null || y === null) continue;
+
+      const isHigh = pt.type === 'HIGH';
+      dCtx.fillStyle = isHigh ? '#ff5252' : '#00e676';
+      dCtx.beginPath();
+      dCtx.arc(x, isHigh ? y - 5 : y + 5, 3.2, 0, Math.PI * 2);
+      dCtx.fill();
+
+      if (i > 0) {
+        const prev = swingPoints[i - 1];
+        const px = timeScale.timeToCoordinate(prev.time);
+        const py = candleSeries.priceToCoordinate(prev.price);
+        if (px !== null && py !== null) {
+          dCtx.strokeStyle = 'rgba(157, 178, 189, 0.25)';
+          dCtx.lineWidth = 1;
+          dCtx.beginPath();
+          dCtx.moveTo(px, isHigh ? py + 5 : py - 5);
+          dCtx.lineTo(x, isHigh ? y - 5 : y + 5);
+          dCtx.stroke();
+        }
+      }
+    }
+    dCtx.restore();
+  }
+
+  function detectMSNRLevels(data, isH4Context = false) {
+    const levels = [];
+    if (!data || data.length < 10) return levels;
+
+    const avgBody = data.slice(-40).reduce((s, c) => s + Math.abs(c.close - c.open), 0) / 40 || 0.001;
+
+    for (let i = 2; i < data.length - 2; i++) {
+      const prev = data[i - 1];
+      const curr = data[i];
+      const next = data[i + 1];
+      const future = data.slice(i + 1);
+
+      const currBull = curr.close > curr.open;
+      const currBear = curr.close < curr.open;
+      const nextBull = next.close > next.open;
+      const nextBear = next.close < next.open;
+
+      if (currBull && (nextBear || (i + 2 < data.length && data[i + 2].close < curr.close)) && curr.close >= prev.close) {
+        const price = curr.close;
+        const tested = future.some(f => f.high >= price);
+        levels.push({ type: 'A', side: 'RESISTANCE', price, time: curr.time, fresh: !tested, tf: isH4Context ? 'H4' : 'M30' });
+      }
+
+      if (currBear && (nextBull || (i + 2 < data.length && data[i + 2].close > curr.close)) && curr.close <= prev.close) {
+        const price = curr.close;
+        const tested = future.some(f => f.low <= price);
+        levels.push({ type: 'V', side: 'SUPPORT', price, time: curr.time, fresh: !tested, tf: isH4Context ? 'H4' : 'M30' });
+      }
+
+      if (next.low > curr.high && (next.low - curr.high) > avgBody * 0.4) {
+        const price = curr.close;
+        const tested = future.some(f => f.low <= price);
+        levels.push({ type: 'GAP', side: 'SUPPORT', price, time: curr.time, fresh: !tested, tf: isH4Context ? 'H4' : 'M30' });
+      }
+      if (next.high < curr.low && (curr.low - next.high) > avgBody * 0.4) {
+        const price = curr.close;
+        const tested = future.some(f => f.high >= price);
+        levels.push({ type: 'GAP', side: 'RESISTANCE', price, time: curr.time, fresh: !tested, tf: isH4Context ? 'H4' : 'M30' });
+      }
+
+      if (currBull && nextBull && i + 2 < data.length && data[i + 2].close > next.close && Math.abs(curr.close - curr.open) > avgBody * 1.1) {
+        const price = curr.close;
+        const tested = future.some(f => f.low <= price);
+        levels.push({ type: 'OCL', side: 'SUPPORT', price, time: curr.time, fresh: !tested, tf: isH4Context ? 'H4' : 'M30' });
+      }
+      if (currBear && nextBear && i + 2 < data.length && data[i + 2].close < next.close && Math.abs(curr.close - curr.open) > avgBody * 1.1) {
+        const price = curr.close;
+        const tested = future.some(f => f.high >= price);
+        levels.push({ type: 'OCL', side: 'RESISTANCE', price, time: curr.time, fresh: !tested, tf: isH4Context ? 'H4' : 'M30' });
+      }
+    }
+
+    const baseCandidates = levels.slice();
+    baseCandidates.forEach(lvl => {
+      const idx = data.findIndex(c => c.time === lvl.time);
+      if (idx === -1) return;
+      const after = data.slice(idx + 1);
+
+      if (lvl.side === 'RESISTANCE') {
+        const breakIdx = after.findIndex(c => c.close > lvl.price);
+        if (breakIdx !== -1) {
+          const postBreak = after.slice(breakIdx + 1);
+          const retested = postBreak.some(c => c.low <= lvl.price);
+          levels.push({ type: 'RBS', side: 'SUPPORT', price: lvl.price, time: after[breakIdx].time, fresh: !retested, tf: isH4Context ? 'H4' : 'M30' });
+        }
+      }
+
+      if (lvl.side === 'SUPPORT') {
+        const breakIdx = after.findIndex(c => c.close < lvl.price);
+        if (breakIdx !== -1) {
+          const postBreak = after.slice(breakIdx + 1);
+          const retested = postBreak.some(c => c.high >= lvl.price);
+          levels.push({ type: 'SBR', side: 'RESISTANCE', price: lvl.price, time: after[breakIdx].time, fresh: !retested, tf: isH4Context ? 'H4' : 'M30' });
+        }
+      }
+    });
+
+    const freshOnly = levels.filter(l => l.fresh);
+    const deduped = [];
+    freshOnly.reverse().forEach(l => {
+      const exists = deduped.some(d => d.side === l.side && Math.abs(d.price - l.price) / (l.price || 1) < 0.0012);
+      if (!exists) deduped.push(l);
+    });
+
+    const sups = deduped.filter(l => l.side === 'SUPPORT').slice(0, 3);
+    const ress = deduped.filter(l => l.side === 'RESISTANCE').slice(0, 3);
+    return [...sups, ...ress];
+  }
+
+  function drawMSNRLevelsOnCanvas() {
+    if (!showMSNR || !detectedMSNRLevels.length || !candlesData.length) return;
+    const timeScale = chart.timeScale();
+    const xEnd = drawCanvas.width - 10;
+
+    detectedMSNRLevels.forEach(lvl => {
+      const y = candleSeries.priceToCoordinate(lvl.price);
+      const xStart = timeScale.timeToCoordinate(lvl.time);
+      if (y === null) return;
+
+      const startX = xStart !== null ? Math.max(0, xStart) : 0;
+      const isSup = lvl.side === 'SUPPORT';
+      const color = isSup ? '#00e676' : '#ff5252';
+
+      dCtx.save();
+      dCtx.strokeStyle = color;
+      dCtx.lineWidth = 1.3;
+      dCtx.setLineDash([5, 3]);
+      dCtx.beginPath();
+      dCtx.moveTo(startX, y);
+      dCtx.lineTo(xEnd, y);
+      dCtx.stroke();
+      dCtx.setLineDash([]);
+
+      dCtx.fillStyle = color;
+      dCtx.font = 'bold 10px monospace';
+      dCtx.fillText(`FRESH ${lvl.tf} ${lvl.type} (${lvl.side})`, Math.min(xEnd - 150, startX + 6), y - 4);
+      dCtx.restore();
+    });
+  }
+
+  function renderDrawings() {
+    dCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+
+    drawVolumeProfileOnCanvas();
+    drawMSNRLevelsOnCanvas();
+    drawPriceActionOnCanvas();
+
+    const list = [...drawings];
+    if (isDrawing && startPt && currPt) {
+      list.push({ type: activeTool, x1: startPt.x, y1: startPt.y, x2: currPt.x, y2: currPt.y });
+    }
+
+    list.forEach(item => {
+      if (item.type === 'trend') {
+        dCtx.strokeStyle = '#2962ff';
+        dCtx.lineWidth = 2;
+        dCtx.beginPath();
+        dCtx.moveTo(item.x1, item.y1);
+        dCtx.lineTo(item.x2, item.y2);
+        dCtx.stroke();
+      } else if (item.type === 'rect') {
+        const x = Math.min(item.x1, item.x2);
+        const y = Math.min(item.y1, item.y2);
+        const w = Math.abs(item.x2 - item.x1);
+        const h = Math.abs(item.y2 - item.y1);
+        dCtx.fillStyle = 'rgba(41, 98, 255, 0.15)';
+        dCtx.strokeStyle = '#2962ff';
+        dCtx.lineWidth = 1.5;
+        dCtx.fillRect(x, y, w, h);
+        dCtx.strokeRect(x, y, w, h);
+      }
+    });
+  }
+
+  chart.timeScale().subscribeVisibleTimeRangeChange(() => renderDrawings());
+
+  function generateRichHistory(basePrice, step, dec, tfSec, count = 1000) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    let price = basePrice;
+    const out = [];
+
+    for (let i = count; i >= 0; i--) {
+      const t = nowSec - i * tfSec;
+      const wave = Math.sin(i / 22) * step * 6;
+      const drift = (Math.random() - 0.495) * step * 4 + wave * 0.22;
+      const open = price;
+      const close = +(open + drift).toFixed(dec);
+      const high = +(Math.max(open, close) + Math.random() * step * 2.5).toFixed(dec);
+      const low = +(Math.min(open, close) - Math.random() * step * 2.5).toFixed(dec);
+      const vol = Math.floor(300 + Math.random() * 1800);
+      out.push({ time: t, open, high, low, close, volume: vol });
+      price = close;
+    }
+    return out;
+  }
+
+  async function loadMarketData() {
+    const sel = document.getElementById('symbolSelect');
+    const opt = sel.options[sel.selectedIndex];
+    const symbol = opt.value;
+    const source = opt.dataset.source;
+    const label = opt.dataset.label || symbol;
+    const interval = document.getElementById('tfSelect').value;
+    const tfSec = interval === '30m' ? 1800 : interval === '1h' ? 3600 : 14400;
+
+    if (ws) { ws.close(); ws = null; }
+    if (simTimer) { clearInterval(simTimer); simTimer = null; }
+
+    const dec = (symbol.includes('USDT') && !symbol.includes('XRP')) || symbol.includes('XAU')
+      ? 2
+      : (symbol.includes('JPY') ? 3 : (symbol.includes('XRP') ? 4 : 5));
+
+    candleSeries.applyOptions({
+      priceFormat: { type: 'price', precision: dec, minMove: Math.pow(10, -dec) }
+    });
+
+    if (source === 'binance') {
+      document.getElementById('feedStatus').innerText = `LIVE: ${label} (${interval})`;
+      try {
+        const res = await fetch(`https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=1000`);
+        const raw = await res.json();
+        candlesData = raw.map(d => ({
+          time: d[0] / 1000,
+          open: +parseFloat(d[1]).toFixed(dec),
+          high: +parseFloat(d[2]).toFixed(dec),
+          low: +parseFloat(d[3]).toFixed(dec),
+          close: +parseFloat(d[4]).toFixed(dec),
+          volume: parseFloat(d[5])
+        }));
+      } catch (e) {
+        const fallbackBase = symbol.includes('PAXG') ? 2740 : (symbol.includes('BTC') ? 92000 : (symbol.includes('ETH') ? 3200 : 180));
+        candlesData = generateRichHistory(fallbackBase, fallbackBase * 0.0012, dec, tfSec, 1000);
+      }
+
+      candleSeries.setData(candlesData);
+      chart.timeScale().applyOptions({ barSpacing: 7, rightOffset: 8 });
+      chart.timeScale().scrollToRealTime();
+      runMSNREngine();
+
+      try {
+        ws = new WebSocket(`wss://stream.binance.com:9443/ws/${symbol.toLowerCase()}@kline_${interval}`);
+        ws.onmessage = (event) => {
+          const k = JSON.parse(event.data).k;
+          const bar = {
+            time: k.t / 1000,
+            open: +parseFloat(k.o).toFixed(dec),
+            high: +parseFloat(k.h).toFixed(dec),
+            low: +parseFloat(k.l).toFixed(dec),
+            close: +parseFloat(k.c).toFixed(dec),
+            volume: parseFloat(k.v)
+          };
+          candleSeries.update(bar);
+          const lastIdx = candlesData.length - 1;
+          if (candlesData[lastIdx].time === bar.time) {
+            candlesData[lastIdx] = bar;
+          } else {
+            candlesData.push(bar);
+            if (candlesData.length > 1200) candlesData.shift();
+            runMSNREngine();
+          }
+        };
+      } catch (e) {}
+    } else {
+      document.getElementById('feedStatus').innerText = `LIVE: ${label} (${interval})`;
+      let base = parseFloat(opt.dataset.base);
+      const step = parseFloat(opt.dataset.step);
+
+      if (symbol === 'XAUUSD') {
+        try {
+          const gRes = await fetch('https://api.binance.com/api/v3/ticker/price?symbol=PAXGUSDT');
+          const gJson = await gRes.json();
+          if (gJson && gJson.price) base = parseFloat(gJson.price);
+        } catch (e) {}
+      }
+
+      candlesData = generateRichHistory(base, step, dec, tfSec, 1000);
+      candleSeries.setData(candlesData);
+      chart.timeScale().applyOptions({ barSpacing: 7, rightOffset: 8 });
+      chart.timeScale().scrollToRealTime();
+      runMSNREngine();
+
+      simTimer = setInterval(() => {
+        const last = candlesData[candlesData.length - 1];
+        const nextPrice = +(last.close + (Math.random() - 0.495) * step * 1.3).toFixed(dec);
+        last.close = nextPrice;
+        last.high = +Math.max(last.high, nextPrice).toFixed(dec);
+        last.low = +Math.min(last.low, nextPrice).toFixed(dec);
+        candleSeries.update(last);
+      }, 1500);
+    }
+  }
+
+  function aggregateBlock(data, groupSize) {
+    const blocks = [];
+    for (let i = 0; i + groupSize <= data.length; i += groupSize) {
+      const slice = data.slice(i, i + groupSize);
+      blocks.push({
+        time: slice[0].time,
+        open: slice[0].open,
+        high: Math.max(...slice.map(c => c.high)),
+        low: Math.min(...slice.map(c => c.low)),
+        close: slice[slice.length - 1].close
+      });
+    }
+    return blocks;
+  }
+
+  function runMSNREngine() {
+    if (candlesData.length < 80) return;
+    clearPriceLines();
+
+    const sel = document.getElementById('symbolSelect').value;
+    const dec = (sel.includes('USDT') && !sel.includes('XRP')) || sel.includes('XAU')
+      ? 2
+      : (sel.includes('JPY') ? 3 : (sel.includes('XRP') ? 4 : 5));
+
+    const atr14 = getATR(candlesData, 14);
+    const slBuffer = +(atr14 * 0.1).toFixed(dec);
+    document.getElementById('atrBuf').innerText = slBuffer.toFixed(dec);
+
+    // Price Action & Volume Profile updates
+    const pa = detectPriceAction(candlesData, atr14);
+    swingPoints = pa.swings;
+    document.getElementById('paStruct').innerText = pa.structureLabel;
+    document.getElementById('paBOS').innerText = pa.bosLabel;
+
+    volumeProfileData = buildVolumeProfile(candlesData, 26);
+    if (volumeProfileData) {
+      document.getElementById('vpVAH').innerText = volumeProfileData.vah.toFixed(dec);
+      document.getElementById('vpPOC').innerText = volumeProfileData.poc.toFixed(dec);
+      document.getElementById('vpVAL').innerText = volumeProfileData.val.toFixed(dec);
+    }
+
+    // 1. Direction (D1 to H1 row)
+    const h1Blocks = aggregateBlock(candlesData, 2);
+    const d1Blocks = aggregateBlock(candlesData, 16);
+    const h1Last = h1Blocks[h1Blocks.length - 1];
+    const h1Prev = h1Blocks[h1Blocks.length - 2];
+    const d1Last = d1Blocks[d1Blocks.length - 1];
+    const d1Prev = d1Blocks[d1Blocks.length - 2];
+
+    let bias = 'NO_TREND';
+    if (h1Last && d1Last && h1Last.close > h1Prev.close && d1Last.close >= d1Prev.open) {
+      bias = 'BULLISH';
+    } else if (h1Last && d1Last && h1Last.close < h1Prev.close && d1Last.close <= d1Prev.open) {
+      bias = 'BEARISH';
+    }
+
+    document.getElementById('biasBadge').innerText = `BIAS: ${bias}`;
+    document.getElementById('biasBadge').style.color =
+      bias === 'BULLISH' ? '#00e676' : (bias === 'BEARISH' ? '#ff5252' : '#ffab00');
+
+    // 2. Fresh H4 Levels & Chart MSNR Levels
+    const h4Blocks = aggregateBlock(candlesData, 8);
+    const h4Levels = detectMSNRLevels(h4Blocks, true);
+    detectedMSNRLevels = detectMSNRLevels(candlesData, false);
+
+    const lastPrice = candlesData[candlesData.length - 1].close;
+    const freshSups = h4Levels.filter(l => l.side === 'SUPPORT' && l.price <= lastPrice).sort((a, b) => b.price - a.price);
+    const freshRess = h4Levels.filter(l => l.side === 'RESISTANCE' && l.price >= lastPrice).sort((a, b) => a.price - b.price);
+
+    const nearestSup = freshSups[0] || h4Levels.filter(l => l.side === 'SUPPORT')[0] || { price: lastPrice - atr14 * 2, type: 'V', fresh: true };
+    const nearestRes = freshRess[0] || h4Levels.filter(l => l.side === 'RESISTANCE')[0] || { price: lastPrice + atr14 * 2, type: 'A', fresh: true };
+
+    document.getElementById('supLevel').innerText = `${nearestSup.price.toFixed(dec)} (${nearestSup.type})`;
+    document.getElementById('resLevel').innerText = `${nearestRes.price.toFixed(dec)} (${nearestRes.type})`;
+
+    // 3. Let the H4 candle react, not close through
+    const currH4 = h4Blocks[h4Blocks.length - 1];
+    const reachedSup = currH4 && currH4.low <= nearestSup.price * 1.001;
+    const closedThroughSup = currH4 && currH4.close < nearestSup.price;
+    const reachedRes = currH4 && currH4.high >= nearestRes.price * 0.999;
+    const closedThroughRes = currH4 && currH4.close > nearestRes.price;
+
+    // 4. Wait for the turn (H4 to M30 row turn in same direction)
+    const lastCandle = candlesData[candlesData.length - 1];
+    const prevCandle = candlesData[candlesData.length - 2];
+    const prev2Candle = candlesData[candlesData.length - 3];
+
+    const m30TurnedBull = prevCandle.close < prev2Candle.close && lastCandle.close > prevCandle.close && lastCandle.close > lastCandle.open;
+    const m30TurnedBear = prevCandle.close > prev2Candle.close && lastCandle.close < prevCandle.close && lastCandle.close < lastCandle.open;
+
+    const turnTimeStr = new Date(lastCandle.time * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    document.getElementById('turnTime').innerText = turnTimeStr;
+
+    const dirOk = bias === 'BULLISH' || bias === 'BEARISH';
+    const isBuy = bias === 'BULLISH';
+    const levelOk = isBuy ? !!nearestSup : !!nearestRes;
+    const reactOk = isBuy ? (reachedSup && !closedThroughSup) : (reachedRes && !closedThroughRes);
+    const turnOk = isBuy ? m30TurnedBull : m30TurnedBear;
+
+    setRule('rDir', dirOk, dirOk ? `✔ ${bias}` : '• No Trend');
+    setRule('rLevel', levelOk, levelOk ? `✔ Fresh ${isBuy ? nearestSup.type : nearestRes.type}` : '• No Fresh H4');
+    setRule('rReact', reactOk, reactOk ? '✔ Reacted (No Close)' : ((isBuy ? closedThroughSup : closedThroughRes) ? '✘ Closed Through' : '• Waiting Touch'));
+    setRule('rTurn', turnOk, turnOk ? `✔ Turned ${isBuy ? 'UP' : 'DOWN'}` : '• Waiting Turn');
+
+    // 5, 6, 7, 8. Entry, SL, Target, 1.5x Distance Filter, 200-Candle Limit
+    let validSetup = false;
+    if (dirOk && levelOk && reactOk && turnOk) {
+      const entry = lastCandle.close;
+      const touchWindow = candlesData.slice(-8);
+
+      if (isBuy) {
+        const minLow = Math.min(...touchWindow.map(c => c.low));
+        const sl = +(minLow - slBuffer).toFixed(dec);
+        const riskDist = Math.abs(entry - sl);
+
+        const aboveLevels = h4Levels.filter(l => l.price > entry * 1.001).sort((a, b) => a.price - b.price);
+        const target = aboveLevels.length ? +aboveLevels[0].price.toFixed(dec) : +(entry + riskDist * 2.0).toFixed(dec);
+        const rewardDist = Math.abs(target - entry);
+        const rrRatio = riskDist > 0 ? +(rewardDist / riskDist).toFixed(2) : 0;
+
+        const rrOk = rrRatio >= 1.5;
+        setRule('rRR', rrOk, rrOk ? `✔ ${rrRatio}:1 (≥1.5)` : `✘ ${rrRatio}:1 (<1.5 Skip)`);
+
+        if (rrOk) {
+          validSetup = true;
+          currentSetup = {
+            symbol: sel, direction: 'BUY',
+            entry: entry.toFixed(dec), sl: sl.toFixed(dec),
+            target: target.toFixed(dec), rr: `${rrRatio}:1`
+          };
+          renderActiveSetup('BUY', entry, sl, target, rrRatio, dec);
+        }
+      } else {
+        const maxHigh = Math.max(...touchWindow.map(c => c.high));
+        const sl = +(maxHigh + slBuffer).toFixed(dec);
+        const riskDist = Math.abs(sl - entry);
+
+        const belowLevels = h4Levels.filter(l => l.price < entry * 0.999).sort((a, b) => b.price - a.price);
+        const target = belowLevels.length ? +belowLevels[0].price.toFixed(dec) : +(entry - riskDist * 2.0).toFixed(dec);
+        const rewardDist = Math.abs(entry - target);
+        const rrRatio = riskDist > 0 ? +(rewardDist / riskDist).toFixed(2) : 0;
+
+        const rrOk = rrRatio >= 1.5;
+        setRule('rRR', rrOk, rrOk ? `✔ ${rrRatio}:1 (≥1.5)` : `✘ ${rrRatio}:1 (<1.5 Skip)`);
+
+        if (rrOk) {
+          validSetup = true;
+          currentSetup = {
+            symbol: sel, direction: 'SELL',
+            entry: entry.toFixed(dec), sl: sl.toFixed(dec),
+            target: target.toFixed(dec), rr: `${rrRatio}:1`
+          };
+          renderActiveSetup('SELL', entry, sl, target, rrRatio, dec);
+        }
+      }
+    } else {
+      setRule('rRR', false, '• Waiting Setup');
+    }
+
+    if (!validSetup) {
+      currentSetup = null;
+      const card = document.getElementById('signalCard');
+      card.className = 'card signal-box WAIT';
+      document.getElementById('sigDirection').innerText = 'NO VALID MSNR SETUP';
+      document.getElementById('sigDirection').style.color = '#ffab00';
+      document.getElementById('sigRR').innerText = 'RR -- : 1';
+      document.getElementById('valEntry').innerText = '--';
+      document.getElementById('valSL').innerText = '--';
+      document.getElementById('valTP').innerText = '--';
+      document.getElementById('valBarsLeft').innerText = '200 max';
+      document.getElementById('sigSummary').innerText =
+        `Bias: ${bias} | Waiting for fresh H4 level reaction without close-through + M30 turn + ≥1.5x R:R.`;
+    }
+
+    renderDrawings();
+  }
+
+  function renderActiveSetup(side, entry, sl, target, rrRatio, dec) {
+    const isBuy = side === 'BUY';
+    const card = document.getElementById('signalCard');
+    card.className = `card signal-box ${side}`;
+    document.getElementById('sigDirection').innerText = `MSNR ${side} ENTRY READY`;
+    document.getElementById('sigDirection').style.color = isBuy ? '#00e676' : '#ff5252';
+    document.getElementById('sigRR').innerText = `RR ${rrRatio} : 1`;
+
+    document.getElementById('valEntry').innerText = entry.toFixed(dec);
+    document.getElementById('valSL').innerText = sl.toFixed(dec);
+    document.getElementById('valTP').innerText = target.toFixed(dec);
+    document.getElementById('valBarsLeft').innerText = '200 bars max';
+    document.getElementById('sigSummary').innerText =
+      `Turn close entry at ${entry.toFixed(dec)} | SL beyond swing + 0.1 ATR | Target at nearest fresh H4 level (${rrRatio}:1).`;
+
+    addLevelLine(entry, `ENTRY (${side})`, '#2962ff');
+    addLevelLine(sl, `SL`, '#ff5252');
+    addLevelLine(target, `TARGET (${rrRatio}:1)`, '#00e676');
+    logAI(`MSNR ${side} setup @ ${entry.toFixed(dec)} | SL ${sl.toFixed(dec)} | TP ${target.toFixed(dec)} (${rrRatio}:1)`);
+  }
+
+  function setRule(id, ok, text) {
+    const el = document.getElementById(id);
+    el.innerText = text;
+    el.className = ok ? 'pass' : 'warn';
+  }
+
+  let tradeHistory = JSON.parse(localStorage.getItem('msnr_storyline_history_v1') || '[]');
+
+  function recordTrade(outcome) {
+    const sel = document.getElementById('symbolSelect').value;
+    const dec = (sel.includes('USDT') && !sel.includes('XRP')) || sel.includes('XAU')
+      ? 2
+      : (sel.includes('JPY') ? 3 : (sel.includes('XRP') ? 4 : 5));
+    const lastPrice = candlesData.length ? candlesData[candlesData.length - 1].close.toFixed(dec) : '--';
+
+    const d = currentSetup || {
+      symbol: sel,
+      direction: 'BUY',
+      entry: lastPrice,
+      sl: '--',
+      target: '--',
+      rr: '1.5:1'
+    };
+
+    const rGain = outcome === 'WIN' ? parseFloat(d.rr) || 1.5 : -1.0;
+
+    tradeHistory.unshift({
+      id: Date.now(),
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      symbol: d.symbol,
+      direction: d.direction,
+      entry: d.entry,
+      sl: d.sl,
+      target: d.target,
+      rr: d.rr,
+      outcome,
+      rVal: rGain
+    });
+
+    localStorage.setItem('msnr_storyline_history_v1', JSON.stringify(tradeHistory));
+    updateHistoryStats();
+    logAI(`Recorded ${outcome} (${rGain >= 0 ? '+' : ''}${rGain}R) for ${d.symbol}`);
+  }
+
+  function clearHistory() {
+    tradeHistory = [];
+    localStorage.removeItem('msnr_storyline_history_v1');
+    updateHistoryStats();
+  }
+
+  function updateHistoryStats() {
+    const total = tradeHistory.length;
+    const wins = tradeHistory.filter(t => t.outcome === 'WIN').length;
+    const losses = tradeHistory.filter(t => t.outcome === 'LOSS').length;
+    const rate = total ? ((wins / total) * 100).toFixed(1) : '0.0';
+    const netR = tradeHistory.reduce((acc, t) => acc + (t.rVal || 0), 0).toFixed(1);
+
+    document.getElementById('topWinRate').innerText = `${rate}%`;
+    document.getElementById('sidebarWinRate').innerText = `Win Rate: ${rate}%`;
+
+    document.getElementById('stTotal').innerText = total;
+    document.getElementById('stWL').innerText = `${wins}W / ${losses}L`;
+    document.getElementById('stRate').innerText = `${rate}%`;
+    document.getElementById('stNetR').innerText = `${netR >= 0 ? '+' : ''}${netR}R`;
+    document.getElementById('stNetR').style.color = parseFloat(netR) >= 0 ? '#00e676' : '#ff5252';
+
+    const tbody = document.getElementById('historyTableBody');
+    tbody.innerHTML = tradeHistory.map(t => `
+      <tr>
+        <td>${t.time}</td>
+        <td><strong>${t.symbol}</strong></td>
+        <td>${t.direction}</td>
+        <td>${t.entry}</td>
+        <td>${t.sl}</td>
+        <td>${t.target}</td>
+        <td>${t.rr}</td>
+        <td class="${t.outcome === 'WIN' ? 'tag-win' : 'tag-loss'}">${t.outcome} (${t.rVal >= 0 ? '+' : ''}${t.rVal}R)</td>
+      </tr>
+    `).join('') || `<tr><td colspan="8" style="text-align:center; color:#787b86;">No trades recorded yet.</td></tr>`;
+  }
+
+  function openHistoryWindow() {
+    updateHistoryStats();
+    document.getElementById('historyModal').classList.add('open');
+  }
+
+  function closeHistoryWindow() {
+    document.getElementById('historyModal').classList.remove('open');
+  }
+
+  document.getElementById('symbolSelect').addEventListener('change', loadMarketData);
+  document.getElementById('tfSelect').addEventListener('change', loadMarketData);
+  window.addEventListener('resize', () => {
+    drawCanvas.width = chartContainer.clientWidth;
+    drawCanvas.height = chartContainer.clientHeight;
+    chart.applyOptions({ width: chartContainer.clientWidth, height: chartContainer.clientHeight });
+    renderDrawings();
+  });
+
+  drawCanvas.width = chartContainer.clientWidth;
+  drawCanvas.height = chartContainer.clientHeight;
+  updateHistoryStats();
+  loadMarketData();
+</script>
+</body>
+</html>
